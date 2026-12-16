@@ -107,6 +107,34 @@ The setup procedure can be skipped to use the existing default arguments from th
 bash <(wget -qO- https://raw.githubusercontent.com/leukipp/touchkio/main/install.sh) update
 ```
 
+### Optional: Enable remote reboot and shutdown
+
+TouchKio runs as a regular user. The Home Assistant reboot and shutdown buttons are only available if that user can execute the corresponding commands without a password. Do **not** grant unrestricted `NOPASSWD: ALL` access just to enable these buttons.
+
+On Raspberry Pi OS / Debian, check the command paths with `command -v reboot shutdown` and edit a dedicated sudoers file using:
+```bash
+sudo visudo -f /etc/sudoers.d/touchkio
+```
+
+Replace `user` with the Linux user running TouchKio and adjust the command paths if necessary:
+```sudoers
+user ALL=(root) NOPASSWD: /usr/sbin/reboot "", /usr/sbin/reboot --help, /usr/sbin/shutdown -h now, /usr/sbin/shutdown --help
+```
+
+The `--help` commands are required for TouchKio's feature detection. The empty argument string (`""`) permits reboot without additional arguments. These rules allow only the reboot/shutdown operations and their help checks; they do not enable passwordless package installation or arbitrary root commands. If you previously granted unrestricted passwordless sudo, remove that rule only after verifying that you retain administrative access through a separate account or password-based sudo.
+
+Validate the sudoers configuration from an administrator account using `sudo visudo -c`. Then test the permissions as the TouchKio user (these help commands will not reboot or shut down the device):
+```bash
+sudo -k
+sudo -n reboot --help
+sudo -n shutdown --help
+systemctl --user restart touchkio.service
+```
+
+After restarting TouchKio (or restarting the application manually if not using the user service), check the `Supported` section in `~/.config/touchkio/logs/main.log`: `access.reboot` and `access.shutdown` should be `true`. `access.sudo` can remain `false`. Other privileged features (such as package updates or some display control backends) have separate requirements.
+
+For HDMI brightness control, try `ddcutil getvcp 10 --brief` as the regular user first. On systems where the I²C devices are accessible to the `i2c` group, membership in that group may be sufficient. See the [hardware FAQ](HARDWARE.md#faq) for more information.
+
 ## Configuration
 Running `touchkio --setup` will prompt you to enter arguments that will be used when the application starts without any specified arguments.
 These default arguments are stored in `~/.config/touchkio/Arguments.json`, where they can also be modified.
@@ -291,7 +319,7 @@ While I understand this is not ideal, it's necessary to ensure proper functional
 
 The display power status and brightness can be adjusted via the MQTT integration.
 **Support** for changing the power status on **DSI and HDMI** displays is achieved by checking for connected screens in `/sys/class/drm/*/status`.
-Support for changing the brightness of a connected display is implemented by using `sudo tee /sys/class/backlight/*/brightness` or `sudo ddcutil setvcp 10`.
+Support for changing the brightness of a connected display is implemented by writing to `/sys/class/backlight/*/brightness` or using `ddcutil setvcp 10` (with a non-interactive sudo fallback if required for DDC/CI).
 In cases where no supported backlight device is found, the Home Assistant light entity will only show an on/off switch without brightness control.
 
 Keep in mind that default arguments are stored as plain text in `~/.config/touchkio/Arguments.json`.
