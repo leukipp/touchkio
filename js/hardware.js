@@ -27,6 +27,7 @@ global.HARDWARE = global.HARDWARE || {
     brightness: {
       path: null,
       command: null,
+      ddcutilSudo: false,
       value: {},
     },
   },
@@ -117,7 +118,14 @@ const init = async () => {
     `Display Status [${HARDWARE.support.displayStatus ? HARDWARE.display.status.path : none()}]:`,
     displayStatusInfo,
   );
-  const displayBrightness = `${getDisplayBrightness()} (${sudo(HARDWARE.display.brightness.command)})`;
+  const brightnessCommand = HARDWARE.display.brightness.command;
+  const brightnessBackend =
+    brightnessCommand === "ddcutil"
+      ? HARDWARE.display.brightness.ddcutilSudo
+        ? "sudo ddcutil"
+        : "ddcutil"
+      : sudo(brightnessCommand);
+  const displayBrightness = `${getDisplayBrightness()} (${brightnessBackend})`;
   const displayBrightnessInfo = HARDWARE.support.displayBrightness ? displayBrightness : none();
   console.info(
     `Display Brightness [${HARDWARE.support.displayBrightness ? HARDWARE.display.brightness.path : none()}]:`,
@@ -773,6 +781,7 @@ const getDisplayBrightnessPath = () => {
  * @returns {string|null} The display brightness command or null if nothing was found.
  */
 const getDisplayBrightnessCommand = () => {
+  HARDWARE.display.brightness.ddcutilSudo = false;
   const type = HARDWARE.session.type;
   const desktop = HARDWARE.session.desktop;
   const mapping = {
@@ -789,10 +798,11 @@ const getDisplayBrightnessCommand = () => {
     if (commandExists(map.command) && map.desktops.some((d) => d === "*" || desktop.includes(d))) {
       switch (map.command) {
         case "ddcutil":
-          if (!sudoRights()) {
-            break;
+          let ddcutil = execSyncCommand("ddcutil", ["capabilities"]);
+          if (ddcutil === null && commandExists("sudo")) {
+            ddcutil = execSyncCommand("sudo", ["-n", "ddcutil", "capabilities"]);
+            HARDWARE.display.brightness.ddcutilSudo = ddcutil !== null;
           }
-          const ddcutil = execSyncCommand("sudo", ["ddcutil", "capabilities"]);
           if (ddcutil !== null && ddcutil.includes("Feature: 10")) {
             HARDWARE.display.brightness.path = path.join(APP.cache, "Display");
             fs.mkdirSync(HARDWARE.display.brightness.path, { recursive: true });
@@ -816,6 +826,16 @@ const getDisplayBrightnessCommand = () => {
 };
 
 /**
+ * Builds a DDC command using the access method selected during brightness detection.
+ *
+ * @param {Array<string>} args - The ddcutil arguments.
+ * @returns {[string, Array<string>]} The executable and its arguments.
+ */
+const getDisplayBrightnessDdcutilCommand = (args) => {
+  return HARDWARE.display.brightness.ddcutilSudo ? ["sudo", ["-n", "ddcutil", ...args]] : ["ddcutil", args];
+};
+
+/**
  * Gets the maximum display brightness value using the available command.
  *
  * @returns {number|null} The brightness maximum value or null if an error occurs.
@@ -823,7 +843,7 @@ const getDisplayBrightnessCommand = () => {
 const getDisplayBrightnessMax = () => {
   switch (HARDWARE.display.brightness.command) {
     case "ddcutil":
-      const ddcutil = execSyncCommand("sudo", ["ddcutil", "getvcp", "0x10", "--brief"]);
+      const ddcutil = execSyncCommand(...getDisplayBrightnessDdcutilCommand(["getvcp", "0x10", "--brief"]));
       const match = ddcutil !== null ? ddcutil.match(/VCP 10 C (\d+) (\d+)/) : null;
       if (match) {
         return parseInt(match[2], 10);
@@ -851,7 +871,7 @@ const getDisplayBrightness = () => {
   const max = HARDWARE.display.brightness.value.max || 1;
   switch (HARDWARE.display.brightness.command) {
     case "ddcutil":
-      const ddcutil = execSyncCommand("sudo", ["ddcutil", "getvcp", "0x10", "--brief"]);
+      const ddcutil = execSyncCommand(...getDisplayBrightnessDdcutilCommand(["getvcp", "0x10", "--brief"]));
       const match = ddcutil !== null ? ddcutil.match(/VCP 10 C (\d+) (\d+)/) : null;
       if (match) {
         return Math.max(1, Math.min(Math.round((parseInt(match[1], 10) / max) * 100), 100));
@@ -890,7 +910,8 @@ const setDisplayBrightness = (brightness, callback = null) => {
   switch (HARDWARE.display.brightness.command) {
     case "ddcutil":
       const percentage = Math.max(1, Math.min(Math.round((brightness / 100) * max), max));
-      execAsyncCommand("sudo", ["ddcutil", "setvcp", "0x10", `${percentage}`], (reply, error) => {
+      const [ddcCmd, ddcArgs] = getDisplayBrightnessDdcutilCommand(["setvcp", "0x10", `${percentage}`]);
+      execAsyncCommand(ddcCmd, ddcArgs, (reply, error) => {
         fs.writeFileSync(path.join(HARDWARE.display.brightness.path, "brightness"), `${percentage}`);
         if (typeof callback === "function") callback(reply, error);
       });
