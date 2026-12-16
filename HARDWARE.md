@@ -63,7 +63,7 @@ The necessary requirements for MQTT sensors to work are listed here:
 | -------------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | App (Update)         | Requires `sudo apt install` rights, `.deb` install and `touchkio.service` running.       | [#70](https://github.com/leukipp/touchkio/issues/70), [#77](https://github.com/leukipp/touchkio/issues/77)   |
 | Display (Status)     | Working `wlopm`, `kscreen-doctor`, `xset` or `sudo ddcutil` command.                     | [#57](https://github.com/leukipp/touchkio/issues/57), [#194](https://github.com/leukipp/touchkio/pull/194)   |
-| Display (Brightness) | File under `/sys/class/backlight/*/brightness` exists or working `sudo ddcutil` command. | [#30](https://github.com/leukipp/touchkio/issues/30), [#101](https://github.com/leukipp/touchkio/issues/101) |
+| Display (Brightness) | Writable backlight file or working `ddcutil` command (sudo fallback if required).        | [#30](https://github.com/leukipp/touchkio/issues/30), [#101](https://github.com/leukipp/touchkio/issues/101) |
 | Keyboard             | Raspberry Pi OS (Wayland) with `squeekboard` running.                                    | [#7](https://github.com/leukipp/touchkio/issues/7), [#85](https://github.com/leukipp/touchkio/issues/85)     |
 | Battery              | File under `/sys/class/power_supply/*/capacity` exists.                                  | [#33](https://github.com/leukipp/touchkio/issues/33)                                                         |
 | Illuminance          | File under `/sys/bus/iio/devices/*/in_illuminance_raw` exists.                           | [#191](https://github.com/leukipp/touchkio/pull/191)                                                         |
@@ -134,8 +134,9 @@ The necessary requirements for MQTT sensors to work are listed here:
     - It's recommended to install [ddcci-driver-linux](https://github.com/leukipp/touchkio/issues/132#issue-3659009749) or [ddcci-dkms](https://github.com/leukipp/touchkio/issues/101#issuecomment-3571523927), since this will create the necessary `/sys/class/backlight/*` folder structure.
     - Additional brightness support using [ddcutil](https://github.com/leukipp/touchkio/issues/101#issuecomment-3521247263) is built-in and checked on application startup, but it's really slow and unreliable.
   - Make sure that one of these works for your display when you run it directly on the terminal, otherwise the MQTT switch will not show the brightness control.
-    - `sudo cat /sys/class/backlight/*/brightness` returns some numeric value.
-    - `sudo ddcutil setvcp 10 42` changes the brightness to 42% [without asking](https://github.com/leukipp/touchkio/issues/39#issuecomment-4470939733) for a password.
+    - The backlight file is writable by the kiosk user or via the existing sudo backend.
+    - `ddcutil getvcp 10 --brief` returns the current and maximum brightness; `ddcutil setvcp 10 42` sets the raw brightness value to 42 (42% on displays with a maximum of 100).
+    - If direct DDC/CI access fails, TouchKio can try a non-interactive `sudo -n ddcutil` fallback.
 
 </details>
 
@@ -247,30 +248,25 @@ The necessary requirements for MQTT sensors to work are listed here:
 
 <details><summary>Some of the MQTT controls are missing.</summary>
 
-  - Certain [features](https://github.com/leukipp/touchkio/blob/main/HARDWARE.md#features) from the MQTT integration may require elevated privileges to work correctly.
-    - Test if your local user has the [necessary permissions](https://github.com/leukipp/touchkio/issues/39#issuecomment-4470939733) to run `sudo -n true` without being [prompted for a password](https://github.com/leukipp/touchkio/issues/116#issuecomment-3471566411).
-  - Check the `Supported` section on the terminal or via `cat ~/.config/touchkio/logs/main.log` and look for `access.sudo` to be `true`.
-  
+  - Check the `Supported` section in the terminal output or `~/.config/touchkio/logs/main.log` for the individual feature and access flags.
+  - Reboot and shutdown are detected separately; `access.sudo: true` is not required for these buttons.
+  - Some other [features](#features), such as package installation and certain display power backends, have additional privilege requirements.
+
 </details>
 
 <details><summary>Assign granular access to MQTT commands.</summary>
 
-  - Instead of granting `NOPASSWD: ALL` you may want to [restrict access](https://github.com/leukipp/touchkio/issues/39#issuecomment-4470939733) to the `sudo` commands you actually need.
-    - Replace `user` with the output of `whoami`, then run `sudo visudo /etc/sudoers.d/touchkio` and add:
-      ```bash
-      user ALL=(ALL) NOPASSWD: \
-        /usr/sbin/reboot, \
-        /usr/sbin/shutdown, \
-        /usr/bin/apt install
-      ```
-  - Restart TouchKio and check `access.reboot`, `access.shutdown` and `access.install` in the log.
+  - Avoid granting `NOPASSWD: ALL` to the kiosk user.
+  - Follow the [remote reboot and shutdown setup in the README](README.md#optional-enable-remote-reboot-and-shutdown) to allow only the necessary commands and their feature-detection checks.
+  - If passwordless package installation is not configured, update TouchKio manually instead (package installation can execute code as root).
 
 </details>
 
 <details><summary>The ddcutil command doesn't seem to be used.</summary>
 
   - Currently `ddcutil` can be optionally installed to control HDMI screens.
-    - Test if your local user has the [necessary permissions](https://github.com/leukipp/touchkio/issues/39#issuecomment-4470939733) to run `sudo -n true` without being [prompted for a password](https://github.com/leukipp/touchkio/issues/116#issuecomment-3471566411).
+    - For brightness, first test `ddcutil capabilities` and `ddcutil getvcp 10 --brief` as the kiosk user. If direct access fails, check the permissions of `/dev/i2c-*` and the distribution's I²C access rules. If the device is owned by the `i2c` group, adding the kiosk user to that group and starting a new login session may resolve it.
+    - DDC/CI display power control still uses the existing sudo-based detection; brightness can use direct access independently if another supported display power backend is available.
     - Make sure that your screen is supporting [continuous](https://github.com/leukipp/touchkio/issues/101#issuecomment-3521247263) adjustments of brightness.
   - On Raspberry Pi OS the built-in screen blanking (`wlopm`) may fail when `ddcutil` was used to alter the screen state.
 
