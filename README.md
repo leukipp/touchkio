@@ -120,6 +120,7 @@ The available arguments to control the kiosk application via terminal are as fol
 | `--web-zoom` (Optional)   | `1.25`  | Zoom settings of the web browser (`1.0` is `100%`)                                                         |
 | `--web-widget` (Optional) | `true`  | Enables the sidebar widget (`true` or `false`)                                                             |
 | `--web-pager` (Optional)  | `true`  | Enables the sidebar pager (`true` or `false`)                                                              |
+| `--web-retry` (Optional)  | `0`     | Seconds after which a page that failed to load is loaded again (`0` disables the retry)                    |
 
 These arguments allow you to customize the appearance of the web browser view.
 
@@ -127,6 +128,8 @@ For example:
 ```bash
 touchkio --web-url=http://192.168.1.42:8123 --web-theme=light --web-zoom=1.0
 ```
+
+With `--web-retry=30` a page that can't be loaded (e.g. Home Assistant is restarting or the network is down) is loaded again every 30 seconds until it succeeds, instead of staying on the error page. Server errors (HTTP 5xx, e.g. from a reverse proxy) are retried as well.
 
 > <a id="foot1"></a><a href="#ref1">[1]</a>: This doesn't necessarily have to be a Home Assistant Url.
 > You can configure multiple pages by separating them with a comma:

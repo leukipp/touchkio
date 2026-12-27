@@ -357,6 +357,11 @@ const promptArgs = async (proc, defaults) => {
       fallback: "true",
     },
     {
+      key: "web_retry",
+      question: "Enter WEB retry interval in seconds (0 = disabled)",
+      fallback: "0",
+    },
+    {
       key: "mqtt",
       question: "\nConnect to MQTT Broker?",
       fallback: "y/N",

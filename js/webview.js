@@ -77,6 +77,7 @@ const init = async () => {
   const widget = ARGS.web_widget !== "false";
   const pager = ARGS.web_pager !== "false";
   const zoom = (parseFloat(ARGS.web_zoom) || 1.25) * 100;
+  const retry = Math.max(parseInt(ARGS.web_retry) || 0, 0);
   const theme = ["light", "dark"].find((v) => v === ARGS.web_theme) || "dark";
   const kiosk = ["framed", "fullscreen", "maximized", "minimized"].find((v) => v === ARGS.app_kiosk) || "fullscreen";
   const urls = [loaderHtml(theme), ...ARGS.web_url];
@@ -85,6 +86,7 @@ const init = async () => {
   WEBVIEW.views = [];
   WEBVIEW.viewUrls = urls;
   WEBVIEW.viewActive = 0;
+  WEBVIEW.retry = retry;
 
   // Init global controls
   WEBVIEW.tracker.header.enabled = !debug;
@@ -745,6 +747,41 @@ const homeView = async () => {
 };
 
 /**
+ * Loads the url again after the configured retry interval (--web-retry).
+ *
+ * @param {Object} view - The webview.
+ * @param {number} i - Index of the webview.
+ * @param {string} url - The url that failed to load.
+ * @returns {void}
+ */
+const scheduleRetry = (view, i, url) => {
+  cancelRetry(view);
+  if (!WEBVIEW.retry) {
+    return;
+  }
+  const target = url && !url.startsWith("data:") ? url : WEBVIEW.viewUrls[i];
+  console.info(`Retry: ${target} in ${WEBVIEW.retry}s`);
+  view.retryTimer = setTimeout(() => {
+    view.retryTimer = null;
+    console.info(`Retry: ${target}`);
+    view.webContents.loadURL(target);
+  }, WEBVIEW.retry * 1000);
+};
+
+/**
+ * Cancels a pending retry of the webview.
+ *
+ * @param {Object} view - The webview.
+ * @returns {void}
+ */
+const cancelRetry = (view) => {
+  if (view.retryTimer) {
+    clearTimeout(view.retryTimer);
+    view.retryTimer = null;
+  }
+};
+
+/**
  * Reloads the current url on the active webview.
  *
  * @returns {Promise<void>}
@@ -1308,17 +1345,31 @@ const viewEvents = async () => {
             break;
           default:
             console.error(`Load Error: ${url}, ${text} (${code})`);
-            view.webContents.loadURL(errorHtml(WEBVIEW.theme.get(), code, text, url));
+            view.webContents.loadURL(errorHtml(WEBVIEW.theme.get(), code, text, url, WEBVIEW.retry));
+            scheduleRetry(view, i, url);
         }
         loaded(i);
       }
     });
 
+    // Webview navigation started, a pending retry is no longer needed
+    view.webContents.on("did-start-navigation", (details) => {
+      if (details.isMainFrame && !details.url.startsWith("data:")) {
+        cancelRetry(view);
+      }
+    });
+
     // Webview url changed
-    view.webContents.on("did-navigate", () => {
+    view.webContents.on("did-navigate", (e, url, httpCode, httpText) => {
       console.debug(`webview.js: viewEvents(${i},did-navigate)`);
       view.webContents.ready = false;
       updateView();
+
+      // Server error (e.g. 502 from a reverse proxy while Home Assistant restarts)
+      if (httpCode >= 500 && !url.startsWith("data:")) {
+        console.error(`Load Error: ${url}, ${httpText} (${httpCode})`);
+        scheduleRetry(view, i, url);
+      }
     });
     view.webContents.on("did-navigate-in-page", (e, url, mainframe) => {
       if (mainframe) {
@@ -1712,7 +1763,7 @@ const idleHtml = (theme, size = 50) => {
  * @param {string} url - The url of the requested page.
  * @returns {string} A data string with the generated html.
  */
-const errorHtml = (theme, code, text, url) => {
+const errorHtml = (theme, code, text, url, retry = 0) => {
   const color = {
     dark: { icon: "#FFA500", text: "#E5E5E5", background: "#111111" },
     light: { icon: "#FFA500", text: "#1A1A1A", background: "#FAFAFA" },
@@ -1744,6 +1795,9 @@ const errorHtml = (theme, code, text, url) => {
           .error {
             color: ${color.text};
           }
+          .retry {
+            color: ${color.text};
+          }
         </style>
       </head>
       <body>
@@ -1752,6 +1806,18 @@ const errorHtml = (theme, code, text, url) => {
           <h1 class="title">Whoopsie!</h1>
           <p class="url"><strong>Loading:</strong> ${url}</p>
           <p class="error"><strong>Error:</strong> ${text} (${code})</p>
+          ${
+            retry > 0
+              ? `<p class="retry">Retrying in <span id="countdown">${retry}</span>s</p>
+          <script>
+            let remaining = ${retry};
+            setInterval(() => {
+              remaining = Math.max(remaining - 1, 0);
+              document.getElementById("countdown").textContent = remaining;
+            }, 1000);
+          </script>`
+              : ""
+          }
         </div>
       </body>
     </html>`;
