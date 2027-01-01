@@ -142,6 +142,69 @@ In the `~/.config/touchkio/Arguments.json` file:
 }
 ```
 
+#### Client certificates
+The optional arguments `--web-client-origin`, `--web-client-cert`, and `--web-client-key` configure a PEM client
+certificate and key. All three are required together. The origin must be an HTTPS origin, for example
+`https://home.example.com:443`; the identity is only selected for that exact host and port. Redirects from the
+authenticated Node.js connection check are not followed.
+
+The files must be readable by the TouchKio user. The certificate and its private key must also be imported into the
+same user's Chromium NSS certificate database. TouchKio selects the certificate whose fingerprint matches the PEM
+file. Server certificates are still validated normally; install your server CA in the appropriate trust stores rather
+than disabling certificate verification.
+
+If the server cannot build the client certificate chain, its client-CA bundle may need both the trusted root and the
+issuing intermediate CA. Verify that both belong to the intended PKI before changing the server's trust settings.
+Renewing a leaf certificate normally leaves this bundle unchanged, but an issuer rotation requires a separate update.
+
+The following example adds the settings to `~/.config/touchkio/Arguments.json`, preserving the existing arguments:
+```json
+{
+  "web_client_origin": "https://home.example.com",
+  "web_client_cert": "/etc/touchkio-client-cert/fullchain.pem",
+  "web_client_key": "/etc/touchkio-client-cert/privkey.pem"
+}
+```
+
+##### Certbot and NSS on Linux
+The scripts in `scripts/` can copy a renewed Certbot identity, import it into NSS, and restart an active TouchKio
+user service. They require OpenSSL, `libnss3-tools`, `runuser`, an existing NSS SQL database with an **empty**
+database password, and a root-owned installation of both scripts. They do not change the trust of CA certificates.
+Password-protected NSS databases are not supported by this unattended hook. Chromium uses `~/.pki/nssdb` when it
+already exists; newer Chromium versions otherwise use `~/.local/share/pki/nssdb`. Check the actual database used by
+the TouchKio user and do not overwrite an existing one.
+
+The custom Debian package described under Development installs these scripts in `/usr/lib/touchkio-mtls/`. If working
+from source instead, install both scripts into a directory that the TouchKio user cannot modify:
+```bash
+sudo install -d -o root -g root -m 0755 /usr/local/lib/touchkio-mtls
+sudo install -o root -g root -m 0755 scripts/import-client-certificate.sh scripts/certbot-client-deploy.sh /usr/local/lib/touchkio-mtls/
+```
+
+Create a root-owned executable file under `/etc/letsencrypt/renewal-hooks/deploy/` with the following content,
+substituting the user, Certbot lineage, dedicated destination directory and NSS database. The example uses the source
+installation path above; for the custom Debian package, replace `/usr/local/lib/` with `/usr/lib/` in both commands.
+If a previous hook already manages these files, inspect and replace it rather than running both hooks.
+```sh
+#!/bin/sh
+exec /bin/sh /usr/local/lib/touchkio-mtls/certbot-client-deploy.sh \
+  kiosk /etc/letsencrypt/live/kiosk.example.com /etc/touchkio-client-cert /home/kiosk/.pki/nssdb
+```
+
+Use the matching lineage for the first import (replace the same placeholders):
+```bash
+sudo env RENEWED_LINEAGE=/etc/letsencrypt/live/kiosk.example.com \
+  /bin/sh /usr/local/lib/touchkio-mtls/certbot-client-deploy.sh \
+  kiosk /etc/letsencrypt/live/kiosk.example.com /etc/touchkio-client-cert /home/kiosk/.pki/nssdb --no-restart
+```
+Configure the arguments above and restart TouchKio. Certbot passes `RENEWED_LINEAGE` to the deploy hook on subsequent
+renewals. The hook imports the new identity before replacing the PEM files, and restarts the user service if it is
+active. If the user manager is unavailable or TouchKio was started manually, restart it manually. Import failures are
+reported and leave the previously deployed PEM files in place. If replacing the certificate fails after the key was
+replaced, the hook attempts to restore the previous key and reports any rollback failure. Abrupt interruption or power
+loss can still leave the PEM files inconsistent. Older imported NSS identities are retained; manage them according to
+your certificate retention policy. Never add private keys to the repository.
+
 ### MQTT
 To broadcast your local sensor data to Home Assistant, you can use the following arguments, which require a running MQTT broker:
 | Name                          | Default         | Description                                                                              |
@@ -187,6 +250,23 @@ To create your own local build, you first need to install [Node.js](https://pimy
 Clone this repository and run `yarn install` to install the dependencies.
 Then use `yarn start` to execute the start script located in the [package.json](https://github.com/leukipp/touchkio/blob/main/package.json) file.
 There you may want to adjust the `--web-url` and other arguments for development runs.
+
+Run `yarn test` with Node.js and OpenSSL installed to exercise the client-certificate connection harness. Linux NSS
+tests also require `libnss3-tools`. The tests generate short-lived identities in temporary directories and do not use
+production credentials. The optional Electron integration test requires a graphical display (for example Xvfb) and
+`TOUCHKIO_ELECTRON` set to an Electron executable. Set `TOUCHKIO_TEST_ROOT_HOOK=1` only in a test environment with
+passwordless sudo to exercise the Certbot hook against temporary fixtures without restarting the service.
+The isolated Electron test disables its sandbox and accepts only its generated test servers' certificates; these
+test-only settings must not be used for a production TouchKio instance.
+
+#### Building the arm64 mTLS Debian package
+With Debian packaging tools installed, run:
+```bash
+sh scripts/build-mtls-deb.sh touchkio_1.6.0_arm64.deb touchkio_1.6.0+mtls.3_arm64.deb
+```
+The script requires the unmodified official TouchKio 1.6.0 arm64 package and verifies its SHA-256 digest before
+building. It does not install the package or modify Certbot. Keep the official package for rollback. Later official
+TouchKio updates can replace this custom build; review and rebuild the changes for the new version before updating.
 
 If you access your device over SSH, make sure to export the display variables so the kiosk application can launch in the desktop environment.
 ```bash

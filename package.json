@@ -9,7 +9,8 @@
     "main": "index.js",
     "scripts": {
         "start": "electron . --web-url=https://demo.home-assistant.io,https://demo.immichkiosk.app --trace-warnings",
-        "build": "electron-forge make"
+        "build": "electron-forge make",
+        "test": "node --test"
     },
     "prettier": {
         "printWidth": 120

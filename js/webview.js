@@ -1,6 +1,6 @@
 const path = require("path");
 const axios = require("axios");
-const https = require("https");
+const { loadClientCertificate, connectionOptions, selectClientCertificate } = require("./client-certificate");
 const hardware = require("./hardware");
 const integration = require("./integration");
 const {
@@ -54,6 +54,8 @@ global.WEBVIEW = global.WEBVIEW || {
   },
 };
 
+let clientCertificate = null;
+
 /**
  * Initializes the webview with the provided arguments.
  *
@@ -67,6 +69,19 @@ const init = async () => {
   if (ARGS.web_url.some((url) => !/^https?:\/\//.test(url))) {
     console.error("Please provide the '--web-url' parameter with http(s)");
     return app.quit();
+  }
+
+  try {
+    clientCertificate = loadClientCertificate(ARGS);
+  } catch (error) {
+    console.error("Client certificate configuration error:", error.message);
+    app.quit();
+    return false;
+  }
+  if (clientCertificate) {
+    app.on("select-client-certificate", (event, webContents, url, certificates, callback) => {
+      selectClientCertificate(clientCertificate, event, url, certificates, callback);
+    });
   }
 
   // Clear cache or full session
@@ -1515,11 +1530,11 @@ const onlineStatus = (url, interval = 1000, timeout = 60 * 1000) => {
       return resolve(true);
     }
     const start = Date.now();
-    const agent = new https.Agent({ rejectUnauthorized: !("ignore_certificate_errors" in ARGS) });
+    const options = connectionOptions(url, clientCertificate, "ignore_certificate_errors" in ARGS);
     const check = async () => {
       const elapsed = Date.now() - start;
       try {
-        await axios.get(url, { httpsAgent: agent, timeout: 20000 });
+        await axios.get(url, { ...options, timeout: 20000 });
         resolve(true);
       } catch (error) {
         if (elapsed >= interval) {
