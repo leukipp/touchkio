@@ -3,6 +3,7 @@ const axios = require("axios");
 const https = require("https");
 const hardware = require("./hardware");
 const integration = require("./integration");
+const { shouldRestoreStatus } = require("./kiosk");
 const {
   app,
   nativeTheme,
@@ -439,6 +440,9 @@ const updateStatus = () => {
   // Update window status
   if (previous !== WEBVIEW.tracker.window.status) {
     console.info(`Update Kiosk Status: ${WEBVIEW.tracker.window.status}`);
+    if (shouldRestoreStatus(previous, WEBVIEW.tracker.window.status, WEBVIEW.window.requestedStatus)) {
+      WEBVIEW.window.setStatus(WEBVIEW.window.requestedStatus);
+    }
   }
   EVENTS.emit("updateStatus");
 };
@@ -875,6 +879,7 @@ const windowEvents = async () => {
     if (APP.exiting) {
       return;
     }
+    WEBVIEW.window.requestedStatus = status;
     const apply = (func, ...args) => {
       if (APP.exiting) {
         return Promise.resolve();
